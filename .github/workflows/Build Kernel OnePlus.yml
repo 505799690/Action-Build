@@ -6,7 +6,7 @@ on:
         type: choice
         description: "配置文件//Configuration file"
         required: true
-        default: oneplus_ace5_pro_15.0.0.408
+        default: oneplus_ace5_pro
         options:
           - oneplus_ace5_pro_15.0.0.408
           - oneplus_ace5_pro
@@ -262,11 +262,11 @@ jobs:
           echo "FILE_CONF=$FILE_CONF" >> $GITHUB_ENV
           echo "FILE_BASE=$FILE_BASE" >> $GITHUB_ENV
 
-          # 动态调用源码清单仓库，仓库优先级：1️⃣ Dynamic → 2️⃣ OnePlusOSS → 3️⃣ Appendix
+          # 动态调用源码清单仓库，仓库优先级：1️⃣ OnePlusOSS → 2️⃣ Dynamic → 3️⃣ Appendix
           DYNAMIC_REPO_INPUT="${{ github.event.inputs.DYNAMIC_REPO }}"
           declare -A REPOS
-          REPOS["Dynamic"]="${DYNAMIC_REPO_INPUT}|kernel_manifest"
           REPOS["OnePlusOSS"]="OnePlusOSS|kernel_manifest"
+          REPOS["Dynamic"]="${DYNAMIC_REPO_INPUT}|kernel_manifest"
           REPOS["Appendix"]="Numbersf|Kernel_Manifest_Appendix"
 
           FOUND_REPO=""
@@ -302,8 +302,8 @@ jobs:
             done
             return 1
           }
-          if ! check_repo "${REPOS["Dynamic"]}"; then
-            if ! check_repo "${REPOS["OnePlusOSS"]}"; then
+          if ! check_repo "${REPOS["OnePlusOSS"]}"; then
+            if ! check_repo "${REPOS["Dynamic"]}"; then
               check_repo "${REPOS["Appendix"]}"
             fi
           fi
@@ -318,27 +318,10 @@ jobs:
           # 解析 revision 字符串
           REVISION=$(grep -oP '<project[^>]+revision="\K[^"]+' "$XML_PATH" | head -n1 || true)
           echo "解析 FILE 获取 CPU 和 ANDROID_VERSION..."
-          CPU=""
-          ANDROID_VERSION=""
-          # 仅当 revision 是分支名格式时才解析，避免把 commit hash 误当成 CPU
-          if [[ "$REVISION" =~ ^(oneplus|realme|oppo)/ ]]; then
-            # 提取 CPU
-            CPU=$(echo "$REVISION" | sed -E 's#^(oneplus|realme|oppo)/([^_]+).*#\2#')
-            # 提取 ANDROID_VERSION
-            ANDROID_VERSION=$(echo "$REVISION" | grep -oP '\d+\.\d+(\.\d+)?' | head -n1 || true)
-            echo "revision 分支名解析: CPU=$CPU ANDROID_VERSION=$ANDROID_VERSION"
-          else
-            echo "revision 不是分支名格式（可能是 commit hash），跳过 revision 解析"
-          fi
-          # 回退：从 <manifest cpu="..." android_version="..."> 自定义属性解析
-          if [[ -z "$CPU" || -z "$ANDROID_VERSION" ]]; then
-            echo "⚠️ 从 revision 解析不完整，尝试从 <manifest> 自定义属性解析..."
-            # 提取 CPU
-            CPU=$(grep -oP '<manifest[^>]+cpu="\K[^"]+' "$XML_PATH" | head -n1 || true)
-            # 提取 ANDROID_VERSION
-            ANDROID_VERSION=$(grep -oP '<manifest[^>]+android_version="\K[^"]+' "$XML_PATH" | head -n1 || true)
-            echo "manifest 属性解析: CPU=$CPU ANDROID_VERSION=$ANDROID_VERSION"
-          fi
+          # 提取 CPU
+          CPU=$(echo "$REVISION" | sed -E 's#^(oneplus|realme|oppo)/([^_]+).*#\2#')
+          # 提取 ANDROID_VERSION
+          ANDROID_VERSION=$(echo "$REVISION" | grep -oP '\d+\.\d+(\.\d+)?')
           if [[ -n "$CPU" && -n "$ANDROID_VERSION" ]]; then
             echo "✅ CPU=$CPU, ANDROID_VERSION=$ANDROID_VERSION"
             echo "CPU=$CPU" >> $GITHUB_ENV
@@ -546,6 +529,13 @@ jobs:
             sed -i 's/check_defconfig = None,/check_defconfig = "disabled",/' kernel_platform/build/kernel/kleaf/common_kernels.bzl
             sed -i 's/if check_defconfig == None:/if False:  # check_defconfig == None:/' kernel_platform/build/kernel/kleaf/common_kernels.bzl
           fi
+
+          # 回退 3 次
+          repo sync -c -j$(nproc) --no-clone-bundle --no-tags --force-sync
+
+          for p in kernel_platform/common kernel_platform/msm-kernel .; do
+            git -C "$p" fetch --depth=5 origin && git -C "$p" reset --hard HEAD~3
+          done
 
       - name: Kernel Version Handling
         run: |
@@ -1257,7 +1247,7 @@ jobs:
           fi
 
       - name: Fix cpufreq governor declaration mismatch
-        if: ${{ env.KERNEL_VERSION == '6.6' }}
+        if: ${{ env.KERNEL_VERSION == '6.12' }}
         run: |
           cd kernel_workspace/kernel_platform/common
           CPUC="drivers/cpufreq/cpufreq.c"
