@@ -6,8 +6,10 @@ on:
         type: choice
         description: "配置文件//Configuration file"
         required: true
-        default: oneplus_15
+        default: oneplus_ace5_pro_15.0.0.408
         options:
+          - oneplus_ace5_pro_15.0.0.408
+          - oneplus_ace5_pro
           - oneplus_nord_n30_se_5g_v
           - oneplus_10r_v
           - oneplus_nord_3_b
@@ -92,17 +94,17 @@ on:
         type: string
         description: "动态清单仓库所有者//Manifest repository owner"
         required: true
-        default: "Numbersf"
+        default: "505799690"
       BUILD_TIME:
         type: string
         description: "自定义构建时间(输入F使用UTCT或-1关闭)//Custom build time (Enter F to use UTCT, or -1 to disable)"
         required: false
-        default: "Wed Jul 15 11:18:49 UTC 2026"
+        default: "Tue Dec 17 23:36:49 UTC 2024"
       KSU_META:
         type: string
         description: "管理器分支名(必填)/内置分支名(必填)/自定义版本标识(留空不修改)/回退分支提交哈希版本(留空不修改)//Manager Branch name (Required) / Builtin branch name (Required) / Custom version identifier (Leave blank to not modify) / Rollback branch commit hash version (Leave blank to not modify)"
         required: false
-        default: "main/builtin/Numbersf/"
+        default: "main/builtin/505799690/"
       LZ4_UPDATE:
         type: boolean
         description: "是否升级LZ4到上游最新？//Upgrade LZ4 to the latest upstream?"
@@ -117,7 +119,7 @@ on:
         type: string
         description: "自定义内核后缀(不输入使用RAND_STR或-1关闭)//Custom kernel suffix (Leave blank to use RAND_STR, or -1 to disable)"
         required: false
-        default: ""
+        default: "8-g013ec21bba94-abogki383916444-4k"
       RESUBLEVEL:
         description: "自定义内核等级欺骗(SUBLEVEL)//Custom kernel SUBLEVEL spoofing"
         required: false
@@ -141,7 +143,7 @@ on:
         type: boolean
         description: "是否启用网络拥塞控制与管理机制(BBRv1+BBRv3+ECN)？//Enable network congestion control and management mechanism (BBRv1+BBRv3+ECN)?"
         required: true
-        default: true
+        default: false
       NOMOUNT:
         type: boolean
         description: "是否添加NoMount挂载元模块？//Add NoMount metamodule?"
@@ -151,12 +153,12 @@ on:
         type: boolean
         description: "是否添加Unicode不可见字码点绕过读取漏洞修复？//Add patch for Unicode invisible code point read bypass vulnerability?"
         required: true
-        default: false
+        default: true
       SCHED_HMBIRD:
         type: boolean
         description: "是否添加风驰驱动1.0？//Add Fengchi (HMBIRD) Driver 1.0?"
         required: true
-        default: false
+        default: true
       DROID_SPACES:
         type: boolean
         description: "是否添加轻量级Linux容器支持(DroidSpaces)？//Add lightweight Linux container support (DroidSpaces)?"
@@ -260,11 +262,11 @@ jobs:
           echo "FILE_CONF=$FILE_CONF" >> $GITHUB_ENV
           echo "FILE_BASE=$FILE_BASE" >> $GITHUB_ENV
 
-          # 动态调用源码清单仓库，仓库优先级：1️⃣ OnePlusOSS → 2️⃣ Dynamic → 3️⃣ Appendix
+          # 动态调用源码清单仓库，仓库优先级：1️⃣ Dynamic → 2️⃣ OnePlusOSS → 3️⃣ Appendix
           DYNAMIC_REPO_INPUT="${{ github.event.inputs.DYNAMIC_REPO }}"
           declare -A REPOS
-          REPOS["OnePlusOSS"]="OnePlusOSS|kernel_manifest"
           REPOS["Dynamic"]="${DYNAMIC_REPO_INPUT}|kernel_manifest"
+          REPOS["OnePlusOSS"]="OnePlusOSS|kernel_manifest"
           REPOS["Appendix"]="Numbersf|Kernel_Manifest_Appendix"
 
           FOUND_REPO=""
@@ -300,8 +302,8 @@ jobs:
             done
             return 1
           }
-          if ! check_repo "${REPOS["OnePlusOSS"]}"; then
-            if ! check_repo "${REPOS["Dynamic"]}"; then
+          if ! check_repo "${REPOS["Dynamic"]}"; then
+            if ! check_repo "${REPOS["OnePlusOSS"]}"; then
               check_repo "${REPOS["Appendix"]}"
             fi
           fi
@@ -316,10 +318,27 @@ jobs:
           # 解析 revision 字符串
           REVISION=$(grep -oP '<project[^>]+revision="\K[^"]+' "$XML_PATH" | head -n1 || true)
           echo "解析 FILE 获取 CPU 和 ANDROID_VERSION..."
-          # 提取 CPU
-          CPU=$(echo "$REVISION" | sed -E 's#^(oneplus|realme|oppo)/([^_]+).*#\2#')
-          # 提取 ANDROID_VERSION
-          ANDROID_VERSION=$(echo "$REVISION" | grep -oP '\d+\.\d+(\.\d+)?')
+          CPU=""
+          ANDROID_VERSION=""
+          # 仅当 revision 是分支名格式时才解析，避免把 commit hash 误当成 CPU
+          if [[ "$REVISION" =~ ^(oneplus|realme|oppo)/ ]]; then
+            # 提取 CPU
+            CPU=$(echo "$REVISION" | sed -E 's#^(oneplus|realme|oppo)/([^_]+).*#\2#')
+            # 提取 ANDROID_VERSION
+            ANDROID_VERSION=$(echo "$REVISION" | grep -oP '\d+\.\d+(\.\d+)?' | head -n1 || true)
+            echo "revision 分支名解析: CPU=$CPU ANDROID_VERSION=$ANDROID_VERSION"
+          else
+            echo "revision 不是分支名格式（可能是 commit hash），跳过 revision 解析"
+          fi
+          # 回退：从 <manifest cpu="..." android_version="..."> 自定义属性解析
+          if [[ -z "$CPU" || -z "$ANDROID_VERSION" ]]; then
+            echo "⚠️ 从 revision 解析不完整，尝试从 <manifest> 自定义属性解析..."
+            # 提取 CPU
+            CPU=$(grep -oP '<manifest[^>]+cpu="\K[^"]+' "$XML_PATH" | head -n1 || true)
+            # 提取 ANDROID_VERSION
+            ANDROID_VERSION=$(grep -oP '<manifest[^>]+android_version="\K[^"]+' "$XML_PATH" | head -n1 || true)
+            echo "manifest 属性解析: CPU=$CPU ANDROID_VERSION=$ANDROID_VERSION"
+          fi
           if [[ -n "$CPU" && -n "$ANDROID_VERSION" ]]; then
             echo "✅ CPU=$CPU, ANDROID_VERSION=$ANDROID_VERSION"
             echo "CPU=$CPU" >> $GITHUB_ENV
@@ -767,6 +786,20 @@ jobs:
           grep -nE '^(REPO_OWNER|REPO_NAME|REPO_BRANCH|KSU_VERSION_API|KSU_VERSION_FULL|VERSION_TAG|GIT_BIN|CURL_BIN)' kernel/kbuild-config/version.mk
           echo "::endgroup::"
 
+      - name: Fix KernelSU avc compat for vendor 6.6
+        if: ${{ env.KERNEL_VERSION == '6.6' }}
+        run: |
+          UTIL="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform/KernelSU/kernel/include/util.h"
+          if [ ! -f "$UTIL" ]; then
+            echo "⚠️ 未找到 $UTIL，跳过"
+            exit 0
+          fi
+          echo "替换前："
+          grep -n 'KSU_COMPAT_HAS_SELINUX_STATE' "$UTIL" || echo "（未找到该宏）"
+          sed -i 's|^#if defined(KSU_COMPAT_HAS_SELINUX_STATE)$|#if 0 /* vendor 6.6: avc_has_perm() has no state arg */|' "$UTIL"
+          echo "替换后："
+          grep -n 'KSU_COMPAT_HAS_SELINUX_STATE\|#if 0 /\* vendor 6.6' "$UTIL" || true
+
       - name: Apply Patches SukiSU Nova
         env:
           FILE: ${{ github.event.inputs.FILE }}
@@ -994,7 +1027,7 @@ jobs:
         if: ${{ github.event.inputs.SCHED_HMBIRD == 'true' }}
         run: |
           cd kernel_workspace/kernel_platform/common
-          CLEAN_FILE="${FILE//_bak/}"
+          CLEAN_FILE=$(echo "${FILE//_bak/}" | sed -E 's/_[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$//')
           for p in ./kernel/sched/hmbird* ./vendor/oplus/kernel/cpu/sched_ext/hmbird*; do
             [ -d "$p" ] && {
               echo "源码中风驰代码已经存在，启用二次回退"
@@ -1222,6 +1255,27 @@ jobs:
             sed -i -E 's/(\bnext_path = )strchr\(s, '"'"':'"'"'\)/\1(char *)strchr(s, '"'"':'"'"')/' "$f"
             grep -nE '\(char \*\)(strstr|strchr)' "$f" || echo "✅ 匹配失败，当前云控ubuntu版本无需此操作"
           fi
+
+      - name: Fix cpufreq governor declaration mismatch
+        if: ${{ env.KERNEL_VERSION == '6.6' }}
+        run: |
+          cd kernel_workspace/kernel_platform/common
+          CPUC="drivers/cpufreq/cpufreq.c"
+          HDR="include/linux/cpufreq.h"
+          if [ ! -f "$CPUC" ] || [ ! -f "$HDR" ]; then
+            echo "⚠️ 未找到 cpufreq.c 或 cpufreq.h，跳过"
+            exit 0
+          fi
+          echo "修复前："
+          grep -nE '^(static )?ssize_t (show|store)_scaling_governor' "$CPUC" "$HDR" || true
+          if grep -qE '^ssize_t show_scaling_governor' "$HDR"; then
+            sed -i 's/^static ssize_t show_scaling_governor/ssize_t show_scaling_governor/' "$CPUC"
+          fi
+          if grep -qE '^ssize_t store_scaling_governor' "$HDR"; then
+            sed -i 's/^static ssize_t store_scaling_governor/ssize_t store_scaling_governor/' "$CPUC"
+          fi
+          echo "修复后："
+          grep -nE '^(static )?ssize_t (show|store)_scaling_governor' "$CPUC" "$HDR" || true
 
       - name: Build Kernel FAST
         if: ${{ github.event.inputs.FAST_BUILD == 'true' }}
